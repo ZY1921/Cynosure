@@ -465,8 +465,12 @@
     sharpImg.removeAttribute('id');
     sharpWindow.appendChild(sharpImg);
     win.insertBefore(sharpWindow,spot);
-    var startTimer = 0;
-    var DWELL = 4600;
+    var startTimer = 0, gatherTimer = 0, watchRaf = 0;
+    var DWELL = 4600;    // each later frame, as before
+    var GATHER = 1600;   // the whole figure closes softly onto the first panel (style.css .is-gather)
+    var FIRST = 7000;    // then the first panel holds this long, so it can be read
+    var SETTLE = 650;    // the figure must rest near the middle this long before anything starts
+    var FULL = [0, 0, 1, 1];
     var cur = -1, curStep = -1, auto = false, timer = 0, due = 0, left = 0;
     var cam = false, seen = false, touched = false, inView = false, lastScroll = -2;
 
@@ -510,15 +514,14 @@
         }
       } else {
         img.style.transform = '';
-        if (r) {
-          spot.style.left = (r[0] * 100).toFixed(3) + '%';
-          spot.style.top = (r[1] * 100).toFixed(3) + '%';
-          spot.style.width = (r[2] * 100).toFixed(3) + '%';
-          spot.style.height = (r[3] * 100).toFixed(3) + '%';
-        }
+        var f = r || FULL;   // no frame: it rests on the whole figure, so it never returns from an old panel
+        spot.style.left = (f[0] * 100).toFixed(3) + '%';
+        spot.style.top = (f[1] * 100).toFixed(3) + '%';
+        spot.style.width = (f[2] * 100).toFixed(3) + '%';
+        spot.style.height = (f[3] * 100).toFixed(3) + '%';
       }
       sharpImg.style.transform = img.style.transform;
-      if (r) {
+      if (r || !cam) {
         var L = spot.style.left, T = spot.style.top, W = spot.style.width, H = spot.style.height;
         sharpWindow.style.clipPath = 'inset(' + T + ' calc(100% - ' + L + ' - ' + W + ') calc(100% - ' + T + ' - ' + H + ') ' + L + ' round 10px)';
       }
@@ -536,16 +539,47 @@
       render();
     }
 
-    function run() {
+    function run(wait, dur) {
       stops.forEach(function (b) { b.classList.remove('is-run'); });
       if (!auto || cur < 0) return;
-      void stops[cur].offsetWidth;
-      stops[cur].classList.add('is-run');
+      var b = stops[cur];
+      b.style.setProperty('--wait', (wait || 0) + 'ms');   // the progress line waits for the gather
+      b.style.setProperty('--run', (dur || DWELL) + 'ms');
+      void b.offsetWidth;
+      b.classList.add('is-run');
     }
     function arm(ms) {
       clearTimeout(timer);
+      timer = 0;
+      if (!inView || doc.hidden) {        // never count down off screen; keep the time for later
+        left = ms;
+        tour.classList.add('is-held');
+        return;
+      }
       due = Date.now() + ms;
       timer = setTimeout(next, ms);
+    }
+
+    // First focus. The frame is set on the whole figure without a transition (so it
+    // never slides in from an old panel), then closes onto the first panel in one long,
+    // soft move. The crisp window moves with the frame, so the first panel stays sharp;
+    // outside it, the veil and the blur come up a beat later and more slowly.
+    function gather() {
+      endGather();
+      tour.classList.add('is-snap');
+      cur = -1;
+      curStep = -1;
+      render(null);
+      void win.offsetWidth;
+      tour.classList.remove('is-snap');
+      tour.classList.add('is-gather');
+      gatherTimer = setTimeout(endGather, GATHER + 200);
+      select(0);
+    }
+    function endGather() {
+      clearTimeout(gatherTimer);
+      gatherTimer = 0;
+      tour.classList.remove('is-gather');
     }
     function next() {
       timer = 0;
@@ -566,7 +600,14 @@
       if (autoBtn) autoBtn.setAttribute('aria-pressed', String(auto));
       clearTimeout(timer);
       timer = 0;
+      left = 0;
       if (auto) {
+        if (cur < 0 && curStep < 0) {     // from the whole figure: gather into the first panel
+          gather();
+          run(GATHER, FIRST);
+          arm(GATHER + FIRST);
+          return;
+        }
         if (cur < 0 || cur >= stops.length - 1) select(0);
         run();
         arm(DWELL);
@@ -588,7 +629,9 @@
     }
     function userTook() {
       clearTimeout(startTimer);
+      startTimer = 0;
       touched = true;
+      endGather();
       if (auto) setAuto(false);
     }
 
@@ -605,6 +648,7 @@
       });
       b.addEventListener('mouseenter', function () {
         if (cam || !mqFine.matches) return;
+        endGather();
         hold();
         render(RECT[i]);
       });
@@ -653,47 +697,82 @@
     function setMode() {
       cam = mqCam.matches;
       tour.classList.toggle('is-cam', cam);
-      if (cam && auto) setAuto(false);
+      if (cam) {
+        clearTimeout(startTimer);
+        startTimer = 0;
+        endGather();
+        if (auto) setAuto(false);
+      }
       lastScroll = -2;
       if (cam) onScroll();
       render();
+      watchSoon();
     }
 
-    // Start with an uninterrupted look at the entire diagram. A manual choice always wins.
-    function scheduleTour() {
-      if (!inView || seen || touched || cam || reduced() || doc.hidden || !img.complete || !img.naturalWidth) return;
+    // Wide screens, measured from the whole figure and the page area below the sticky bar.
+    // Approaching, the figure stays whole and crisp. It starts only after resting near the
+    // middle (SETTLE), so reading above it or flicking past never starts or advances it.
+    // Mostly on screen, the tour runs; otherwise it waits in place. Once it drops below the
+    // screen (the reader went back up), it returns to the whole figure, ready to gather again.
+    // A manual choice (a frame, a step, Whole figure, Tour, Zoom) always wins.
+    function measure() {
+      var top = barH(), bot = window.innerHeight || doc.documentElement.clientHeight;
+      var r = img.getBoundingClientRect();
+      var span = Math.min(r.height, bot - top);
+      if (!r.height || span <= 0) return null;
+      return {
+        shown: clamp((Math.min(r.bottom, bot) - Math.max(r.top, top)) / span, 0, 1),   // 1 = all that can fit
+        off: ((r.top + r.bottom) / 2 - (top + bot) / 2) / (bot - top)                   // 0 = centred, > 0 = lower
+      };
+    }
+    function centred(m) { return !!m && m.shown >= 0.9 && Math.abs(m.off) <= 0.12; }
+    function canStart() {
+      return !seen && !touched && !auto && !cam && !reduced() && !doc.hidden && img.complete && img.naturalWidth > 0;
+    }
+    function reset() {
       clearTimeout(startTimer);
-      startTimer = setTimeout(function () {
-        if (touched || !inView || doc.hidden || cam || reduced()) return;
-        seen = true;
-        setAuto(true);
-      }, 1500);
+      startTimer = 0;
+      endGather();
+      if (auto) setAuto(false);
+      seen = false;
+      if (cur >= 0 || curStep >= 0) select(-1);
     }
-    img.addEventListener('load', scheduleTour);
-    doc.addEventListener('visibilitychange', function () {
-      if (doc.hidden) { clearTimeout(startTimer); hold(); }
-      else if (inView) { scheduleTour(); resume(); }
-    });
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (es) {
-        inView = es[es.length - 1].intersectionRatio >= 0.5;
-        if (inView) {
-          scheduleTour();
-          resume();
-        } else {
-          clearTimeout(startTimer);
-          hold();
+    function watch() {
+      watchRaf = 0;
+      if (cam) return;
+      var m = measure();
+      if (!m) return;
+      var was = inView;
+      inView = m.shown >= (was ? 0.45 : 0.6);    // a margin either way, so small scrolls never flicker
+      if (was && !inView) hold();
+      else if (!was && inView) resume();
+      if (m.shown < 0.3 && m.off > 0 && !touched && (seen || auto)) reset();
+      if (!centred(m) || !canStart()) {
+        clearTimeout(startTimer);
+        startTimer = 0;
+        return;
+      }
+      if (!startTimer) startTimer = setTimeout(function () {
+        startTimer = 0;
+        if (centred(measure()) && canStart()) {
+          seen = true;
+          setAuto(true);
         }
-      }, { threshold: [0, 0.5, 0.8] }).observe(win);
-    } else {
-      inView = true;
+      }, SETTLE);
     }
+    function watchSoon() { if (!watchRaf) watchRaf = window.requestAnimationFrame(watch); }
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', function () { render(); });
+    img.addEventListener('load', watchSoon);
+    doc.addEventListener('visibilitychange', function () {
+      if (doc.hidden) { clearTimeout(startTimer); startTimer = 0; hold(); }
+      else { watchSoon(); resume(); }
+    });
+
+    window.addEventListener('scroll', function () { onScroll(); watchSoon(); }, { passive: true });
+    window.addEventListener('resize', function () { render(); watchSoon(); });
     if ('ResizeObserver' in window) new ResizeObserver(function () { render(); }).observe(win);
     onChange(mqCam, setMode);
-    onChange(mqReduce, function () { if (reduced()) setAuto(false); });
+    onChange(mqReduce, function () { if (reduced()) { endGather(); setAuto(false); } });
     setMode();
   })();
 
