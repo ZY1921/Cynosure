@@ -465,11 +465,10 @@
     sharpImg.removeAttribute('id');
     sharpWindow.appendChild(sharpImg);
     win.insertBefore(sharpWindow,spot);
-    var startTimer = 0, gatherTimer = 0, watchRaf = 0;
+    var gatherTimer = 0, watchRaf = 0;
     var DWELL = 4600;    // each later frame, as before
     var GATHER = 1600;   // the whole figure closes softly onto the first panel (style.css .is-gather)
     var FIRST = 7000;    // then the first panel holds this long, so it can be read
-    var SETTLE = 650;    // the figure must rest near the middle this long before anything starts
     var FULL = [0, 0, 1, 1];
     var cur = -1, curStep = -1, auto = false, timer = 0, due = 0, left = 0;
     var cam = false, seen = false, touched = false, inView = false, lastScroll = -2;
@@ -628,8 +627,6 @@
       arm(left || DWELL);
     }
     function userTook() {
-      clearTimeout(startTimer);
-      startTimer = 0;
       touched = true;
       endGather();
       if (auto) setAuto(false);
@@ -698,8 +695,6 @@
       cam = mqCam.matches;
       tour.classList.toggle('is-cam', cam);
       if (cam) {
-        clearTimeout(startTimer);
-        startTimer = 0;
         endGather();
         if (auto) setAuto(false);
       }
@@ -710,11 +705,12 @@
     }
 
     // Wide screens, measured from the whole figure and the page area below the sticky bar.
-    // Approaching, the figure stays whole and crisp. It starts only after resting near the
-    // middle (SETTLE), so reading above it or flicking past never starts or advances it.
-    // Mostly on screen, the tour runs; otherwise it waits in place. Once it drops below the
-    // screen (the reader went back up), it returns to the whole figure, ready to gather again.
-    // A manual choice (a frame, a step, Whole figure, Tour, Zoom) always wins.
+    // Approaching, the figure stays whole and crisp. The frame it reaches the middle band it
+    // gathers, even mid-scroll, so a passing glance sees it change; reading above it never
+    // starts it. Mostly on screen, the tour runs; otherwise it waits in place, so flicking past
+    // never advances it. Once it drops below the screen (the reader went back up), it returns
+    // to the whole figure, ready to gather again. A manual choice (a frame, a step, Whole
+    // figure, Tour, Zoom) always wins.
     function measure() {
       var top = barH(), bot = window.innerHeight || doc.documentElement.clientHeight;
       var r = img.getBoundingClientRect();
@@ -730,8 +726,6 @@
       return !seen && !touched && !auto && !cam && !reduced() && !doc.hidden && img.complete && img.naturalWidth > 0;
     }
     function reset() {
-      clearTimeout(startTimer);
-      startTimer = 0;
       endGather();
       if (auto) setAuto(false);
       seen = false;
@@ -747,24 +741,16 @@
       if (was && !inView) hold();
       else if (!was && inView) resume();
       if (m.shown < 0.3 && m.off > 0 && !touched && (seen || auto)) reset();
-      if (!centred(m) || !canStart()) {
-        clearTimeout(startTimer);
-        startTimer = 0;
-        return;
+      if (centred(m) && canStart()) {             // in the band: gather in this very frame
+        seen = true;
+        setAuto(true);
       }
-      if (!startTimer) startTimer = setTimeout(function () {
-        startTimer = 0;
-        if (centred(measure()) && canStart()) {
-          seen = true;
-          setAuto(true);
-        }
-      }, SETTLE);
     }
     function watchSoon() { if (!watchRaf) watchRaf = window.requestAnimationFrame(watch); }
 
     img.addEventListener('load', watchSoon);
     doc.addEventListener('visibilitychange', function () {
-      if (doc.hidden) { clearTimeout(startTimer); startTimer = 0; hold(); }
+      if (doc.hidden) hold();
       else { watchSoon(); resume(); }
     });
 

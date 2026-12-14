@@ -2339,18 +2339,18 @@ header.bar {
 .tour.is-cam .spot {box-shadow:0 0 0 200vmax rgba(249,248,253,.37)}
 .tour.is-cam .tour-sharp {transition:clip-path .75s var(--ease),opacity .32s var(--ease)}
 .tour.is-cam .spot {transition:left .75s var(--ease),top .75s var(--ease),width .75s var(--ease),height .75s var(--ease),opacity .32s var(--ease)}
-/* First focus (app.js gather, GATHER = 1.6 s). .is-snap sets the frame on the whole figure
-   with no motion; .is-gather then closes frame and crisp window together onto the first
-   panel: slow start, long soft landing. The veil fades in from 0.15 s, the blur outside
-   from 0.25 s, both slower than the frame, so the rest softens instead of popping. */
-.tour { --gather: cubic-bezier(0.42, 0, 0.18, 1); }
+/* First focus (app.js gather, GATHER = 1.6 s), started the frame the figure reaches the
+   middle. .is-snap sets the frame on the whole figure with no motion; .is-gather then closes
+   frame and crisp window together onto the first panel. Ease-out, no delays: the frame is
+   visibly tightening and the outside softening from the first frame, then a long soft landing. */
+.tour { --gather: cubic-bezier(0.33, 1, 0.68, 1); }
 .tour.is-snap .spot, .tour.is-snap .tour-sharp, .tour.is-snap .tour-win > .tour-img { transition: none !important; }
 .tour.is-gather .spot {
   transition: left 1.6s var(--gather), top 1.6s var(--gather), width 1.6s var(--gather), height 1.6s var(--gather),
-    opacity 1.1s cubic-bezier(0.3, 0, 0.3, 1) 0.15s;
+    opacity 0.9s var(--gather);
 }
 .tour.is-gather .tour-sharp { transition: clip-path 1.6s var(--gather), opacity 0s; }
-.tour.is-gather .tour-win > .tour-img { transition: filter 1.3s ease-in-out 0.25s; }
+.tour.is-gather .tour-win > .tour-img { transition: filter 1.4s var(--gather); }
 @media (max-width:759px) {
   .tour.is-spot .tour-win > .tour-img {filter:blur(1.45px)}
 }
